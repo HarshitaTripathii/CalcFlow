@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    @apply bg-canvas text-ink antialiased;
+    margin: 0;
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: rgba(143, 199, 178, 0.22);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2a2f3d transparent;
+  }
+}
+
+#calcflow-pip-root {
+  min-height: 100vh;
+}
