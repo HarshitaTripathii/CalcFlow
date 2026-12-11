@@ -29,6 +29,8 @@ describe("settings storage", () => {
       shortcut: "Ctrl+Shift+K",
       mode: "hold" as const,
       autoCopy: true,
+      language: "hi-IN" as const,
+      engine: "offline" as const,
     };
     expect(saveSettings(settings, storage)).toBe(true);
     expect(loadSettings(storage)).toEqual(settings);
@@ -43,6 +45,8 @@ describe("settings storage", () => {
         shortcut: "not a shortcut!",
         mode: "bogus",
         autoCopy: "yes",
+        language: "fr",
+        engine: "cloud",
       }),
     ).toEqual(DEFAULT_SETTINGS);
     expect(
@@ -50,8 +54,26 @@ describe("settings storage", () => {
         shortcut: "Ctrl+K",
         mode: "hold",
         autoCopy: true,
+        language: "hi-IN",
+        engine: "offline",
       }),
-    ).toEqual({ shortcut: "Ctrl+K", mode: "hold", autoCopy: true });
+    ).toEqual({
+      shortcut: "Ctrl+K",
+      mode: "hold",
+      autoCopy: true,
+      language: "hi-IN",
+      engine: "offline",
+    });
+  });
+
+  test("migrates the old Windows-breaking Alt+Space default", () => {
+    expect(
+      sanitizeSettings({
+        shortcut: "Alt+Space",
+        mode: "toggle",
+        autoCopy: false,
+      }),
+    ).toMatchObject({ shortcut: "Ctrl+Shift+Space" });
   });
 
   test("recovers from invalid JSON", () => {
@@ -61,11 +83,19 @@ describe("settings storage", () => {
 
   test("uses browser localStorage", () => {
     window.localStorage.clear();
-    saveSettings({ shortcut: "Space", mode: "toggle", autoCopy: true });
+    saveSettings({
+      shortcut: "Space",
+      mode: "toggle",
+      autoCopy: true,
+      language: "en-IN",
+      engine: "auto",
+    });
     expect(loadSettings()).toEqual({
       shortcut: "Space",
       mode: "toggle",
       autoCopy: true,
+      language: "en-IN",
+      engine: "auto",
     });
   });
 });

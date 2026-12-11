@@ -3,10 +3,12 @@
 A minimal, voice-first calculator that can float always on top.
 
 Speak calculations naturally — “thirty two plus forty seven minus sixty four
-divide that by five” — and CalcFlow streams real math symbols as you talk, shows
-a live result, and can copy the answer automatically. A standard keypad, custom
-shortcut, toggle/hold trigger, and a Document Picture-in-Picture floating window
-are available when needed.
+divide that by five” or “पाँच जमा दस” — and CalcFlow streams real math symbols,
+shows a live result, and can copy the answer automatically. Browser speech is
+used first; a fully local Whisper AI fallback works without an API key when the
+browser's voice service is unavailable. A standard keypad, custom shortcut,
+toggle/hold trigger, and a Document Picture-in-Picture floating window are
+available when needed.
 
 Built with Bun, React, TypeScript, Vite, Tailwind CSS, mathjs, and lucide-react.
 Everything runs in the browser; there is no server and no analytics.
@@ -46,7 +48,22 @@ calculator remains fully functional.
   services, and PiP helpers.
 - `tests/component` — React + Happy DOM integration for layout, state,
   keypad, voice, settings, and persistence.
-- `tests/e2e` — Playwright flows for voice streaming, copy/auto-copy, keypad,
-  shortcut persistence, hold mode, PiP, zero console errors, and layout bounds.
+- `tests/e2e` — Playwright flows for English/Hindi voice streaming, visible
+  browser-voice failures and offline-AI retry, copy/auto-copy, keypad, shortcut
+  persistence, hold mode, PiP, zero console errors, and layout bounds.
 
 The deterministic test hook is documented in [AGENTS.md](./AGENTS.md).
+
+## Voice engines
+
+- **Auto** (default) uses the browser's speech service. On Chrome/Edge/Brave it
+  first requests the on-device language pack, then falls back to the browser's
+  online service. If that fails, CalcFlow offers a one-tap switch to Offline AI.
+- **Browser** uses Web Speech only.
+- **Offline** runs Whisper Base entirely on the device (Transformers.js + ONNX).
+  The model is about 80 MB, downloaded once on first use and cached by the
+  browser. No audio leaves the machine.
+
+The current default shortcut is `Ctrl+Shift+Space` (configurable in Settings).
+`Alt+Space` is avoided on Windows because the operating system intercepts it.
+

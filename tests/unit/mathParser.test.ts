@@ -160,6 +160,55 @@ describe("contextual grouping", () => {
   });
 });
 
+describe("Hindi dictation", () => {
+  test("converts Devanagari operators and numbers", () => {
+    expect(spoken("पाँच जमा दस")).toBe("5 + 10");
+    expect(value("पाँच जमा दस")).toBe("15");
+    expect(value("पांच प्लस दस")).toBe("15");
+    expect(value("दस माइनस तीन")).toBe("7");
+    expect(value("दो गुणा तीन")).toBe("6");
+    expect(value("दस भाग दो")).toBe("5");
+  });
+
+  test("converts Romanised Hindi from smaller offline models", () => {
+    expect(spoken("panch jama das")).toBe("5 + 10");
+    expect(value("panch jama das")).toBe("15");
+    expect(value("battis jama saintalis")).toBe("79");
+    expect(value("das ghata teen")).toBe("7");
+    expect(value("do guna teen")).toBe("6");
+    expect(value("das bhag do")).toBe("5");
+  });
+
+  test("handles Hindi compounds, scales, decimals, and digits", () => {
+    expect(spoken("बत्तीस जमा सैंतालीस")).toBe("32 + 47");
+    expect(value("बत्तीस जमा सैंतालीस")).toBe("79");
+    expect(spoken("एक सौ पच्चीस")).toBe("125");
+    expect(spoken("दो हज़ार पच्चीस")).toBe("2025");
+    expect(spoken("पाँच दशमलव पाँच")).toBe("5.5");
+    expect(value("पाँच दशमलव पाँच")).toBe("5.5");
+    expect(value("५ जमा १०")).toBe("15");
+  });
+
+  test("handles Hindi brackets, percentages, and powers", () => {
+    expect(
+      spoken("खुला ब्रैकेट दो जमा तीन बंद ब्रैकेट गुणा चार"),
+    ).toBe("(2 + 3) * 4");
+    expect(value("बीस प्रतिशत का 50")).toBe("10");
+    expect(spoken("पाँच वर्ग")).toBe("5^2");
+    expect(value("पाँच वर्ग")).toBe("25");
+  });
+
+  test("recognises Hindi voice commands", () => {
+    expect(detectVoiceCommand("साफ करो")).toBe("clear");
+    expect(detectVoiceCommand("साफ़")).toBe("clear");
+    expect(detectVoiceCommand("रीसेट करो")).toBe("clear");
+    expect(detectVoiceCommand("अंडू")).toBe("undo");
+    expect(detectVoiceCommand("पीछे")).toBe("undo");
+    expect(detectVoiceCommand("कॉपी करो")).toBe("copy");
+    expect(detectVoiceCommand("प्रतिलिपि")).toBe("copy");
+  });
+});
+
 describe("live partial evaluation", () => {
   test("ignores trailing operators", () => {
     expect(evaluateExpression("32 + 47 +")).toMatchObject({

@@ -108,14 +108,37 @@ cases there first, plus an E2E assertion when it affects dictation.
 
 All browser APIs with security or hardware dependencies go through services:
 
-- `services/speech.ts` — `SpeechRecognition` / `webkitSpeechRecognition`.
-  In E2E and Bun tests it uses a deterministic mock with injectable interim and
-  final transcripts. A real browser without support leaves the mic disabled but
-  the rest of the calculator fully functional.
+- `services/speech.ts` — facade that chooses a voice engine, owns listening
+  state, and turns failures into visible status events.
+- `services/browserSpeech.ts` — `SpeechRecognition` / `webkitSpeechRecognition`.
+  It tries the browser's on-device language pack first (`available()` /
+  `install()` / `processLocally`), falls back to the browser's cloud service,
+  and times out with an actionable error if the browser stays silent.
+- `services/localSpeech.ts` — fully local, no-key Whisper Base
+  (`onnx-community/whisper-base`, q8, ~80 MB one-time download) via
+  Transformers.js. MediaRecorder → 16 kHz → Whisper. No audio leaves the device.
+  Model loading is lazy; browser speech users never download it unless they
+  choose Offline or accept the fallback after a browser failure.
+- In E2E and Bun tests the facade uses a deterministic mock with injectable
+  interim/final transcripts, statuses, and errors. A real browser without a
+  microphone leaves the mic disabled but the rest of the calculator works.
 - `services/clipboard.ts` — `navigator.clipboard` with a `textarea` fallback and
   an in-memory write log used by tests.
 - `services/pip.ts` — `documentPictureInPicture.requestWindow()`, style cloning,
   and height fitting. The Pop Out icon is hidden when the API is unavailable.
+
+### Voice behavior
+
+- Default shortcut is `Ctrl+Shift+Space`. `Alt+Space` is migrated away because
+  Windows opens its window menu and the shortcut never reaches the page.
+- Settings expose **Language** (English / हिंदी) and **Voice engine**
+  (Auto / Browser / Offline). Auto = browser speech first, on-device AI fallback.
+- Spoken math supports English and Hindi (Devanagari and Romanised Hindi),
+  including Hindi number words, operators, decimals, commands, and Devanagari
+  digits. The deterministic parser still converts words to operators; mathjs
+  does the arithmetic. No LLM is used for calculation.
+- Every voice failure produces a visible message and, when appropriate, a
+  `Use offline AI` action. Never reintroduce silent failure handling.
 
 ### `window.__CALCFLOW_TEST__`
 
@@ -137,6 +160,7 @@ interface CalcFlowTestApi {
     settingsOpen: boolean;
     settings: Settings;
     copied: boolean;
+    voiceStatus: VoiceStatus;
     pipOpen: boolean;
   };
   setExpression(expression: string): void;
@@ -149,6 +173,7 @@ interface CalcFlowTestApi {
     interim(text: string): void;
     final(text: string): void;
     error(error: string): void;
+    status(state: "preparing" | "listening" | "transcribing", message: string, progress?: number | null): void;
     end(): void;
   };
   clipboard: {
@@ -199,6 +224,14 @@ Test IDs used by Playwright:
   primary focus states.
 - Keep `tabular-nums` on the result and verify no horizontal overflow at mobile
   widths.
+- Voice status appears only while preparing/listening/transcribing or after an
+  error. Idle remains quiet. Never hide microphone/model errors.
+
+## Test discovery
+
+`bunfig.toml` ignores `tests/e2e/**` (Playwright only) and the nested local
+clone directories in this workspace. `bun run test:unit` runs unit + component
+tests; `bun run test:e2e` runs Playwright against the E2E build.
 
 ## Adding a feature checklist
 

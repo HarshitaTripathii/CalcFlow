@@ -4,6 +4,7 @@ import {
   Calculator,
   Check,
   Copy,
+  Loader2,
   Mic,
   PictureInPicture2,
   Settings,
@@ -41,6 +42,16 @@ export function CalculatorSurface({
   }, [model.displayExpression]);
 
   const holdMode = model.settings.mode === "hold";
+  const voice = model.voiceStatus;
+  const preparing = voice.state === "preparing";
+  const transcribing = voice.state === "transcribing";
+  const micLabel = transcribing
+    ? "Transcribing audio"
+    : preparing
+      ? "Cancel voice preparation"
+      : model.listening
+        ? "Stop listening"
+        : "Start voice input";
 
   const holdHandlers = holdMode
     ? {
@@ -166,35 +177,73 @@ export function CalculatorSurface({
         </button>
       </div>
 
-      <div className="mt-4 flex justify-center">
+      <div className="mt-4 flex flex-col items-center">
         <button
           type="button"
           data-testid="voice-button"
           data-listening={model.listening}
-          aria-label={model.listening ? "Stop listening" : "Start voice input"}
+          data-voice-state={voice.state}
+          aria-label={micLabel}
           aria-pressed={model.listening}
           title={
             model.speechSupported
-              ? model.listening
-                ? "Stop listening"
-                : "Start voice input"
+              ? micLabel
               : "Voice input is not supported in this browser"
           }
-          disabled={!model.speechSupported}
+          disabled={!model.speechSupported || transcribing}
           {...(holdMode ? holdHandlers : { onClick: model.toggleListening })}
           className={cn(
             "flex h-12 w-12 items-center justify-center rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:pointer-events-none disabled:opacity-35",
-            model.listening
+            model.listening || preparing
               ? "border-accent/60 bg-accent/10 text-accent shadow-[0_0_0_4px_rgba(143,199,178,0.06)]"
               : "border-line text-ink hover:border-muted/40 hover:bg-raised",
           )}
         >
-          {model.listening ? (
+          {transcribing || preparing ? (
+            <Loader2 size={18} strokeWidth={1.6} className="animate-spin" />
+          ) : model.listening ? (
             <Square size={13} strokeWidth={1.8} fill="currentColor" />
           ) : (
             <Mic size={19} strokeWidth={1.5} />
           )}
         </button>
+
+        {voice.state !== "idle" ? (
+          <div
+            data-testid="voice-status"
+            role="status"
+            aria-live="polite"
+            className="mt-2.5 w-full text-center"
+          >
+            {voice.state === "error" ? (
+              <div className="mx-auto max-w-[20rem] rounded-lg border border-line bg-canvas/60 px-3 py-2">
+                <p className="text-xs leading-4 text-muted">{voice.message}</p>
+                {voice.canRetryOffline ? (
+                  <button
+                    type="button"
+                    data-testid="retry-offline"
+                    onClick={model.retryWithOffline}
+                    className="mt-1.5 rounded-md border border-line px-2 py-1 text-xs text-ink transition-colors hover:bg-raised focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/70"
+                  >
+                    Use offline AI
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                <p className="text-xs leading-4 text-muted">{voice.message}</p>
+                {typeof voice.progress === "number" ? (
+                  <div className="mx-auto mt-1.5 h-0.5 w-32 overflow-hidden rounded-full bg-line">
+                    <div
+                      className="h-full rounded-full bg-accent/70 transition-[width] duration-200"
+                      style={{ width: `${Math.max(0, Math.min(100, voice.progress))}%` }}
+                    />
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
       </div>
 
       {model.settingsOpen ? <SettingsDrawer model={model} /> : null}

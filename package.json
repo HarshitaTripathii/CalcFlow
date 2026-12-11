@@ -16,6 +16,7 @@
     "verify": "bunx tsc --noEmit && bun run test:unit && bun run build && bun run test:e2e"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "lucide-react": "^1.90.0",
     "mathjs": "^15.3.0",
     "react": "^19.3.1",

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SpeechService, type SpeechServiceEvent } from "../../src/services/speech";
+import { mapBrowserSpeechError } from "../../src/services/browserSpeech";
+import { resampleTo16k } from "../../src/services/localSpeech";
 import { ClipboardServiceImpl } from "../../src/services/clipboard";
 import { copyStylesToWindow, fitPipWindow } from "../../src/services/pip";
 
@@ -21,11 +23,14 @@ describe("speech service mock adapter", () => {
     expect(service.isListening()).toBe(false);
 
     expect(events.map((event) => event.type)).toEqual([
+      "status",
       "start",
       "result",
       "result",
       "end",
     ]);
+    expect(events[0]).toMatchObject({ type: "status", state: "listening" });
+    expect(events[1]).toMatchObject({ type: "start", engine: "mock" });
   });
 
   test("injecting a result without start simulates microphone state", () => {
@@ -35,11 +40,13 @@ describe("speech service mock adapter", () => {
 
     service.testInjectResult("six times seven", true);
     expect(service.isListening()).toBe(true);
-    expect(events[0]).toEqual({ type: "start" });
-    expect(events[1]).toEqual({
+    expect(events[0]).toMatchObject({ type: "status", state: "listening" });
+    expect(events[1]).toMatchObject({ type: "start", engine: "mock" });
+    expect(events[2]).toEqual({
       type: "result",
       text: "six times seven",
       isFinal: true,
+      engine: "mock",
     });
     service.testEnd();
     expect(service.isListening()).toBe(false);
@@ -53,6 +60,40 @@ describe("speech service mock adapter", () => {
     service.testError("no-speech");
     expect(events.some((event) => event.type === "error")).toBe(true);
     expect(service.isListening()).toBe(false);
+  });
+});
+
+describe("voice error mapping and audio helpers", () => {
+  test("maps browser failures to actionable visible messages", () => {
+    expect(mapBrowserSpeechError("network", "en-IN")).toMatchObject({
+      code: "network",
+      canRetryOffline: true,
+    });
+    expect(mapBrowserSpeechError("not-allowed", "en-IN")).toMatchObject({
+      code: "not-allowed",
+      canRetryOffline: false,
+    });
+    expect(mapBrowserSpeechError("language-not-supported", "hi-IN").message).toContain(
+      "Hindi",
+    );
+    expect(mapBrowserSpeechError("no-speech", "en-IN").message).toContain(
+      "didn't hear",
+    );
+  });
+
+  test("resamples recorded audio to 16 kHz", () => {
+    const input = Float32Array.from({ length: 32000 }, (_, index) => index / 32000);
+    const output = resampleTo16k(input, 32000);
+    expect(output.length).toBe(16000);
+    expect(output[0]).toBeCloseTo(0, 5);
+    expect(output[15999]).toBeGreaterThan(0.9);
+    expect(resampleTo16k(input, 16000)).toBe(input);
+  });
+
+  test("reports mic capability honestly", () => {
+    const service = new SpeechService(false);
+    expect(service.isSupported()).toBe(false);
+    expect(service.isMock()).toBe(false);
   });
 });
 

@@ -3,6 +3,7 @@ import { getSpeechService } from "./speech";
 import { getPipService } from "./pip";
 import { testHooksEnabled } from "./environment";
 import type { Settings } from "../types";
+import type { VoiceStatus } from "../hooks/useCalcFlow";
 
 export interface CalcFlowTestState {
   expression: string;
@@ -15,6 +16,7 @@ export interface CalcFlowTestState {
   settingsOpen: boolean;
   settings: Settings;
   copied: boolean;
+  voiceStatus: VoiceStatus;
   pipOpen: boolean;
 }
 
@@ -31,6 +33,7 @@ export interface CalcFlowTestApi {
     interim(text: string): void;
     final(text: string): void;
     error(error: string): void;
+    status(state: "preparing" | "listening" | "transcribing", message: string, progress?: number | null): void;
     end(): void;
   };
   clipboard: {
@@ -77,6 +80,8 @@ export function registerTestHooks(options: RegisterOptions): () => void {
       interim: (text: string) => speech.testInjectResult(text, false),
       final: (text: string) => speech.testInjectResult(text, true),
       error: (error: string) => speech.testError(error),
+      status: (state, message, progress = null) =>
+        speech.testStatus(state, message, progress),
       end: () => speech.testEnd(),
     },
     clipboard: {

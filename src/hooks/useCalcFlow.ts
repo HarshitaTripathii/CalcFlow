@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Settings } from "../types";
+import type { Settings, VoiceEngine } from "../types";
 import { getClipboardService } from "../services/clipboard";
-import { getSpeechService, type SpeechServiceEvent } from "../services/speech";
+import {
+  getSpeechService,
+  type SpeechServiceEvent,
+  type VoiceEngineName,
+  type VoiceState,
+} from "../services/speech";
 import { loadSettings, saveSettings } from "../services/storage";
 import {
   detectVoiceCommand,
@@ -14,6 +19,24 @@ import {
 } from "../utils/mathParser";
 import { isValidShortcut } from "../utils/shortcut";
 
+export interface VoiceStatus {
+  state: "idle" | VoiceState | "error";
+  message: string;
+  progress: number | null;
+  engine: VoiceEngineName | null;
+  errorCode: string | null;
+  canRetryOffline: boolean;
+}
+
+const IDLE_VOICE: VoiceStatus = {
+  state: "idle",
+  message: "",
+  progress: null,
+  engine: null,
+  errorCode: null,
+  canRetryOffline: false,
+};
+
 export interface CalcFlowModel {
   expression: string;
   displayExpression: string;
@@ -21,6 +44,7 @@ export interface CalcFlowModel {
   resultValue: number | null;
   listening: boolean;
   speechSupported: boolean;
+  voiceStatus: VoiceStatus;
   keypadOpen: boolean;
   settingsOpen: boolean;
   settings: Settings;
@@ -36,6 +60,7 @@ export interface CalcFlowModel {
   startListening: () => void;
   stopListening: () => void;
   toggleListening: () => void;
+  retryWithOffline: () => void;
   toggleKeypad: () => void;
   toggleSettings: () => void;
   closeSettings: () => void;
@@ -95,6 +120,7 @@ export function useCalcFlow(): CalcFlowModel {
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [voiceStatus, setVoiceStatusState] = useState<VoiceStatus>(IDLE_VOICE);
   const [recordingShortcut, setRecordingShortcut] = useState(false);
   const [speechSupported] = useState(() => speech.isSupported());
 
@@ -106,6 +132,7 @@ export function useCalcFlow(): CalcFlowModel {
   const voiceFinalsRef = useRef("");
   const voiceInterimRef = useRef("");
   const voiceUsedRef = useRef(false);
+  const voiceStatusRef = useRef<VoiceStatus>(IDLE_VOICE);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const applyExpression = useCallback((value: string) => {
@@ -117,6 +144,11 @@ export function useCalcFlow(): CalcFlowModel {
   const setListening = useCallback((value: boolean) => {
     listeningRef.current = value;
     setListeningState(value);
+  }, []);
+
+  const setVoiceStatus = useCallback((value: VoiceStatus) => {
+    voiceStatusRef.current = value;
+    setVoiceStatusState(value);
   }, []);
 
   const copyText = useCallback(
@@ -153,8 +185,9 @@ export function useCalcFlow(): CalcFlowModel {
     sessionActiveRef.current = false;
     speech.abort();
     setListening(false);
+    setVoiceStatus(IDLE_VOICE);
     resetVoiceBuffers();
-  }, [resetVoiceBuffers, setListening, speech]);
+  }, [resetVoiceBuffers, setListening, setVoiceStatus, speech]);
 
   const handleCommand = useCallback(
     (command: VoiceCommand) => {
@@ -219,11 +252,18 @@ export function useCalcFlow(): CalcFlowModel {
     const result = evaluateExpression(expressionRef.current).text;
 
     resetVoiceBuffers();
+    setVoiceStatus(IDLE_VOICE);
 
     if (wasVoice && usesAutoCopy && result) {
       void copyText(result);
     }
-  }, [copyText, processFinalText, resetVoiceBuffers, setListening]);
+  }, [
+    copyText,
+    processFinalText,
+    resetVoiceBuffers,
+    setListening,
+    setVoiceStatus,
+  ]);
 
   const handleSpeechEvent = useCallback(
     (event: SpeechServiceEvent) => {
@@ -235,6 +275,32 @@ export function useCalcFlow(): CalcFlowModel {
             voiceBaseRef.current = /[+\-*/^%(]$/.test(current) ? current : "";
           }
           setListening(true);
+          setVoiceStatus({
+            state: "listening",
+            message:
+              event.engine === "offline"
+                ? "Listening on this device…"
+                : event.engine === "mock"
+                  ? "Listening…"
+                  : "Listening…",
+            progress: null,
+            engine: event.engine,
+            errorCode: null,
+            canRetryOffline: false,
+          });
+          break;
+        }
+        case "status": {
+          if (!sessionActiveRef.current) return;
+          setVoiceStatus({
+            state: event.state,
+            message: event.message,
+            progress: event.progress,
+            engine: event.engine,
+            errorCode: null,
+            canRetryOffline: false,
+          });
+          if (event.state === "listening") setListening(true);
           break;
         }
         case "result": {
@@ -257,11 +323,26 @@ export function useCalcFlow(): CalcFlowModel {
           sessionActiveRef.current = false;
           setListening(false);
           resetVoiceBuffers();
+          setVoiceStatus({
+            state: "error",
+            message: event.message,
+            progress: null,
+            engine: event.engine,
+            errorCode: event.error,
+            canRetryOffline: event.canRetryOffline,
+          });
           break;
         }
       }
     },
-    [applyVoiceParts, finishVoiceSession, processFinalText, resetVoiceBuffers, setListening],
+    [
+      applyVoiceParts,
+      finishVoiceSession,
+      processFinalText,
+      resetVoiceBuffers,
+      setListening,
+      setVoiceStatus,
+    ],
   );
 
   const speechHandlerRef = useRef(handleSpeechEvent);
@@ -273,30 +354,78 @@ export function useCalcFlow(): CalcFlowModel {
     return speech.subscribe((event) => speechHandlerRef.current(event));
   }, [speech]);
 
+  const beginSession = useCallback(
+    (engineOverride?: VoiceEngine) => {
+      if (!speech.isSupported()) {
+        setVoiceStatus({
+          state: "error",
+          message:
+            "This browser cannot access a microphone. You can keep using the keypad.",
+          progress: null,
+          engine: null,
+          errorCode: "unsupported",
+          canRetryOffline: false,
+        });
+        return;
+      }
+
+      // A finished expression is replaced by the first transcript; starting and
+      // stopping without speaking leaves it untouched. A half-typed expression
+      // (for example "32 +") is kept so voice can finish it.
+      const current = expressionRef.current.trim();
+      const continuing = /[+\-*/^%(]$/.test(current);
+      voiceBaseRef.current = continuing ? current : "";
+
+      sessionActiveRef.current = true;
+      voiceFinalsRef.current = "";
+      voiceInterimRef.current = "";
+      voiceUsedRef.current = false;
+      setListening(false);
+      setVoiceStatus({
+        state: "preparing",
+        message: "Preparing voice…",
+        progress: null,
+        engine: engineOverride === "offline" ? "offline" : null,
+        errorCode: null,
+        canRetryOffline: false,
+      });
+      speech.start({
+        language: settingsRef.current.language,
+        engine: engineOverride ?? settingsRef.current.engine,
+      });
+    },
+    [setListening, setVoiceStatus, speech],
+  );
+
   const startListening = useCallback(() => {
-    if (listeningRef.current || sessionActiveRef.current) return;
-    if (!speech.isSupported()) return;
-
-    // A finished expression is replaced by the first transcript; starting and
-    // stopping without speaking leaves it untouched. A half-typed expression
-    // (for example "32 +") is kept so voice can finish it.
-    const current = expressionRef.current.trim();
-    const continuing = /[+\-*/^%(]$/.test(current);
-    voiceBaseRef.current = continuing ? current : "";
-
-    sessionActiveRef.current = true;
-    voiceFinalsRef.current = "";
-    voiceInterimRef.current = "";
-    speech.start();
-  }, [speech]);
+    if (
+      listeningRef.current ||
+      sessionActiveRef.current ||
+      voiceStatusRef.current.state === "preparing" ||
+      voiceStatusRef.current.state === "listening" ||
+      voiceStatusRef.current.state === "transcribing"
+    ) {
+      return;
+    }
+    beginSession();
+  }, [beginSession]);
 
   const stopListening = useCallback(() => {
+    if (
+      voiceStatusRef.current.state === "preparing" ||
+      voiceStatusRef.current.state === "listening"
+    ) {
+      speech.stop();
+      return;
+    }
     if (!sessionActiveRef.current && !speech.isListening()) return;
     speech.stop();
   }, [speech]);
 
   const toggleListening = useCallback(() => {
-    if (listeningRef.current || sessionActiveRef.current) {
+    const state = voiceStatusRef.current.state;
+    if (state === "transcribing") return;
+    if (state === "preparing" || state === "listening") {
       stopListening();
     } else {
       startListening();
@@ -355,6 +484,12 @@ export function useCalcFlow(): CalcFlowModel {
     });
   }, []);
 
+  const retryWithOffline = useCallback(() => {
+    updateSettings({ engine: "offline" });
+    if (sessionActiveRef.current) cancelVoiceSession();
+    beginSession("offline");
+  }, [beginSession, cancelVoiceSession, updateSettings]);
+
   const beginShortcutRecording = useCallback(() => {
     setRecordingShortcut(true);
     setSettingsOpen(true);
@@ -401,6 +536,7 @@ export function useCalcFlow(): CalcFlowModel {
     resultValue: evaluation.value,
     listening,
     speechSupported,
+    voiceStatus,
     keypadOpen,
     settingsOpen,
     settings,
@@ -414,6 +550,7 @@ export function useCalcFlow(): CalcFlowModel {
     startListening,
     stopListening,
     toggleListening,
+    retryWithOffline,
     toggleKeypad,
     toggleSettings,
     closeSettings,

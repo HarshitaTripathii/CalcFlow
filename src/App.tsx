@@ -68,6 +68,7 @@ export default function App() {
           settingsOpen: current.settingsOpen,
           settings: current.settings,
           copied: current.copied,
+          voiceStatus: current.voiceStatus,
           pipOpen: Boolean(pipRef.current.pipWindow),
         };
       },

@@ -20,6 +20,8 @@ export default {
           "system-ui",
           "-apple-system",
           "Segoe UI",
+          "Noto Sans Devanagari",
+          "Nirmala UI",
           "Roboto",
           "Helvetica Neue",
           "Arial",

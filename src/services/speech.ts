@@ -1,71 +1,68 @@
+import type { VoiceEngine, VoiceLanguage } from "../types";
+import {
+  BrowserSpeechRecognizer,
+  mapBrowserSpeechError,
+  type MappedVoiceError,
+} from "./browserSpeech";
+import { LocalSpeechRecognizer, type LocalVoiceError } from "./localSpeech";
 import { mockServicesEnabled } from "./environment";
 
+export type VoiceEngineName = "browser" | "offline" | "mock";
+export type VoiceState = "preparing" | "listening" | "transcribing";
+
 export type SpeechServiceEvent =
-  | { type: "start" }
+  | { type: "start"; engine: VoiceEngineName }
   | { type: "end" }
-  | { type: "result"; text: string; isFinal: boolean }
-  | { type: "error"; error: string };
+  | { type: "result"; text: string; isFinal: boolean; engine: VoiceEngineName }
+  | {
+      type: "error";
+      error: string;
+      message: string;
+      canRetryOffline: boolean;
+      engine: VoiceEngineName;
+    }
+  | {
+      type: "status";
+      state: VoiceState;
+      message: string;
+      progress: number | null;
+      engine: VoiceEngineName;
+    };
 
 type SpeechListener = (event: SpeechServiceEvent) => void;
+type VoiceError = MappedVoiceError | LocalVoiceError;
 
-interface NativeRecognitionResult {
-  readonly isFinal: boolean;
-  readonly length: number;
-  readonly [index: number]: { transcript: string };
-}
-
-interface NativeRecognitionEvent {
-  readonly resultIndex: number;
-  readonly results: {
-    readonly length: number;
-    readonly [index: number]: NativeRecognitionResult;
-  };
-}
-
-interface NativeRecognition {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onstart: (() => void) | null;
-  onend: (() => void) | null;
-  onerror: ((event: { error: string; message?: string }) => void) | null;
-  onresult: ((event: NativeRecognitionEvent) => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-
-type NativeRecognitionConstructor = new () => NativeRecognition;
-
-interface SpeechWindow extends Window {
-  SpeechRecognition?: NativeRecognitionConstructor;
-  webkitSpeechRecognition?: NativeRecognitionConstructor;
-}
-
-function getNativeConstructor(): NativeRecognitionConstructor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as SpeechWindow;
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+export interface StartVoiceOptions {
+  language?: VoiceLanguage;
+  engine?: VoiceEngine;
 }
 
 /**
- * Thin adapter around SpeechRecognition. In E2E/test mode the adapter is a
- * deterministic mock so headless browsers can inject interim and final results.
+ * Facade over browser speech and fully local Whisper. It owns engine selection,
+ * keeps listening state, and guarantees that failures are surfaced.
  */
 export class SpeechService {
   private listeners = new Set<SpeechListener>();
-  private recognition: NativeRecognition | null = null;
+  private browser = new BrowserSpeechRecognizer();
+  private local = new LocalSpeechRecognizer();
+  private activeEngine: VoiceEngineName | null = null;
   private listening = false;
   private readonly mock: boolean;
-  private readonly supported: boolean;
 
   constructor(mock: boolean) {
     this.mock = mock;
-    this.supported = mock || getNativeConstructor() !== null;
   }
 
   isSupported(): boolean {
-    return this.supported;
+    return this.mock || this.browser.isSupported() || this.local.isSupported();
+  }
+
+  isBrowserSupported(): boolean {
+    return this.browser.isSupported();
+  }
+
+  isLocalSupported(): boolean {
+    return this.local.isSupported();
   }
 
   isListening(): boolean {
@@ -74,6 +71,10 @@ export class SpeechService {
 
   isMock(): boolean {
     return this.mock;
+  }
+
+  getActiveEngine(): VoiceEngineName | null {
+    return this.activeEngine;
   }
 
   subscribe(listener: SpeechListener): () => void {
@@ -85,124 +86,217 @@ export class SpeechService {
     for (const listener of this.listeners) listener(event);
   }
 
-  start(): void {
-    if (this.listening) return;
+  private emitStatus(
+    engine: VoiceEngineName,
+    state: VoiceState,
+    message: string,
+    progress: number | null = null,
+  ): void {
+    this.emit({ type: "status", state, message, progress, engine });
+  }
+
+  start(options: StartVoiceOptions = {}): void {
+    if (this.activeEngine) return;
 
     if (this.mock) {
+      this.activeEngine = "mock";
       this.listening = true;
-      this.emit({ type: "start" });
+      this.emitStatus("mock", "listening", "Listening…");
+      this.emit({ type: "start", engine: "mock" });
       return;
     }
 
-    const Constructor = getNativeConstructor();
-    if (!Constructor) {
-      this.emit({ type: "error", error: "unsupported" });
+    const language = options.language ?? "en-IN";
+    const requested = options.engine ?? "auto";
+    let engine: "browser" | "offline";
+
+    if (requested === "browser") {
+      engine = "browser";
+    } else if (requested === "offline") {
+      engine = "offline";
+    } else {
+      engine = this.browser.isSupported() ? "browser" : "offline";
+    }
+
+    if (engine === "browser" && !this.browser.isSupported()) {
+      this.failToStart(
+        "browser",
+        "unsupported",
+        "This browser has no built-in speech recognition. Use Offline AI instead.",
+        true,
+      );
       return;
     }
 
-    try {
-      const recognition = new Constructor();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = "en-US";
-      recognition.onstart = () => {
+    if (engine === "offline" && !this.local.isSupported()) {
+      this.failToStart(
+        "offline",
+        "unsupported",
+        "Offline AI needs microphone recording support in this browser.",
+        false,
+      );
+      return;
+    }
+
+    const activeEngine = engine;
+    this.activeEngine = activeEngine;
+    this.listening = false;
+    this.emitStatus(
+      activeEngine,
+      "preparing",
+      activeEngine === "browser"
+        ? "Preparing browser voice…"
+        : "Preparing offline voice AI…",
+    );
+
+    const callbacks = {
+      onStart: () => {
+        if (this.activeEngine !== activeEngine) return;
         this.listening = true;
-        this.emit({ type: "start" });
-      };
-      recognition.onresult = (event) => {
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
-          const result = event.results[i];
-          if (!result) continue;
-          const text = result[0]?.transcript?.trim() ?? "";
-          if (!text) continue;
-          this.emit({ type: "result", text, isFinal: result.isFinal });
-        }
-      };
-      recognition.onerror = (event) => {
+        this.emit({ type: "start", engine: activeEngine });
+      },
+      onStatus: (
+        state: VoiceState,
+        message: string,
+        progress: number | null = null,
+      ) => {
+        if (this.activeEngine !== activeEngine) return;
+        this.emitStatus(activeEngine, state, message, progress);
+      },
+      onResult: (text: string, isFinal: boolean) => {
+        if (this.activeEngine !== activeEngine) return;
+        this.emit({
+          type: "result",
+          text,
+          isFinal,
+          engine: activeEngine,
+        });
+      },
+      onError: (error: VoiceError) => {
+        if (this.activeEngine !== activeEngine) return;
         this.listening = false;
-        this.emit({ type: "error", error: event.error });
-      };
-      recognition.onend = () => {
+        this.emit({
+          type: "error",
+          error: error.code,
+          message: error.message,
+          canRetryOffline:
+            activeEngine === "offline" ? false : error.canRetryOffline,
+          engine: activeEngine,
+        });
+      },
+      onEnd: () => {
+        if (this.activeEngine !== activeEngine) return;
+        this.activeEngine = null;
         this.listening = false;
-        this.recognition = null;
         this.emit({ type: "end" });
-      };
-      this.recognition = recognition;
-      recognition.start();
-    } catch {
-      this.listening = false;
-      this.recognition = null;
-      this.emit({ type: "error", error: "not-allowed" });
+      },
+    };
+
+    if (activeEngine === "browser") {
+      this.browser.start(language, callbacks);
+    } else {
+      this.local.start(language, callbacks);
     }
+  }
+
+  private failToStart(
+    engine: VoiceEngineName,
+    code: string,
+    message: string,
+    canRetryOffline: boolean,
+  ): void {
+    this.activeEngine = null;
+    this.listening = false;
+    this.emit({
+      type: "error",
+      error: code,
+      message,
+      canRetryOffline,
+      engine,
+    });
+    this.emit({ type: "end" });
   }
 
   stop(): void {
     if (this.mock) {
-      if (!this.listening) return;
+      if (!this.activeEngine) return;
+      this.activeEngine = null;
       this.listening = false;
       this.emit({ type: "end" });
       return;
     }
-
-    const recognition = this.recognition;
-    if (!recognition) {
-      if (this.listening) {
-        this.listening = false;
-        this.emit({ type: "end" });
-      }
-      return;
-    }
-
-    try {
-      recognition.stop();
-    } catch {
-      try {
-        recognition.abort();
-      } catch {
-        // Ignore: ending the session below is enough.
-      }
-      this.listening = false;
-      this.recognition = null;
-      this.emit({ type: "end" });
+    if (this.activeEngine === "browser") {
+      this.browser.stop();
+    } else if (this.activeEngine === "offline") {
+      this.local.stop();
     }
   }
 
   abort(): void {
-    try {
-      this.recognition?.abort();
-    } catch {
-      // Ignore teardown errors.
-    }
-    this.recognition = null;
+    this.browser.abort();
+    this.local.abort();
+    this.activeEngine = null;
     this.listening = false;
   }
 
   // --- Deterministic test hook surface -------------------------------------
 
-  testInjectResult(text: string, isFinal: boolean): void {
-    if (!this.listening) {
-      this.listening = true;
-      this.emit({ type: "start" });
-    }
-    this.emit({ type: "result", text, isFinal });
-  }
-
   testStart(): void {
+    if (!this.mock) {
+      this.start();
+      return;
+    }
+    if (this.activeEngine) return;
     this.start();
   }
 
   testEnd(): void {
+    if (!this.mock) {
+      this.stop();
+      return;
+    }
     this.stop();
   }
 
+  testInjectResult(text: string, isFinal: boolean): void {
+    if (!this.mock) return;
+    if (!this.activeEngine) this.start();
+    this.emit({
+      type: "result",
+      text,
+      isFinal,
+      engine: "mock",
+    });
+  }
+
+  testStatus(
+    state: VoiceState,
+    message: string,
+    progress: number | null = null,
+  ): void {
+    if (!this.mock) return;
+    this.emitStatus("mock", state, message, progress);
+  }
+
   testError(error: string): void {
-    if (this.mock) {
-      this.listening = false;
-      this.emit({ type: "error", error });
-      this.emit({ type: "end" });
+    if (!this.mock) {
+      this.browser.stop();
       return;
     }
-    this.emit({ type: "error", error });
+    const mapped = mapBrowserSpeechError(error, "en-IN");
+    const canRetryOffline = ["network", "service-not-allowed", "start-timeout"].includes(
+      error,
+    );
+    this.activeEngine = null;
+    this.listening = false;
+    this.emit({
+      type: "error",
+      error,
+      message: mapped.message,
+      canRetryOffline,
+      engine: "mock",
+    });
+    this.emit({ type: "end" });
   }
 }
 

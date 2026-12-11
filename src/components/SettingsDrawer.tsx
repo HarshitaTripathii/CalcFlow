@@ -93,6 +93,86 @@ export function SettingsDrawer({ model }: SettingsDrawerProps) {
         </div>
 
         <div className="flex items-center justify-between gap-4">
+          <span className="text-sm text-muted">Language</span>
+          <div
+            role="group"
+            aria-label="Voice language"
+            className="flex rounded-lg border border-line p-0.5"
+          >
+            <button
+              type="button"
+              data-testid="language-en"
+              aria-pressed={settings.language === "en-IN"}
+              onClick={() => model.updateSettings({ language: "en-IN" })}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/70",
+                settings.language === "en-IN"
+                  ? "bg-raised text-ink"
+                  : "text-muted hover:text-ink",
+              )}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              data-testid="language-hi"
+              aria-pressed={settings.language === "hi-IN"}
+              onClick={() => model.updateSettings({ language: "hi-IN" })}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/70",
+                settings.language === "hi-IN"
+                  ? "bg-raised text-ink"
+                  : "text-muted hover:text-ink",
+              )}
+            >
+              हिंदी
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-sm text-muted">Voice engine</span>
+            <div
+              role="group"
+              aria-label="Voice engine"
+              className="flex rounded-lg border border-line p-0.5"
+            >
+              {(
+                [
+                  ["auto", "Auto"],
+                  ["browser", "Browser"],
+                  ["offline", "Offline"],
+                ] as const
+              ).map(([engine, label]) => (
+                <button
+                  key={engine}
+                  type="button"
+                  data-testid={`engine-${engine}`}
+                  aria-pressed={settings.engine === engine}
+                  onClick={() => model.updateSettings({ engine })}
+                  className={cn(
+                    "rounded-md px-2 py-1 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/70",
+                    settings.engine === engine
+                      ? "bg-raised text-ink"
+                      : "text-muted hover:text-ink",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="text-right text-[11px] leading-4 text-muted/80">
+            {settings.engine === "offline"
+              ? "On-device AI. Downloads about 80 MB once."
+              : settings.engine === "browser"
+                ? "The browser's voice service."
+                : "Browser voice first, on-device AI if it fails."}
+          </p>
+        </div>
+
+        <div className="flex items-center justify-between gap-4">
           <span className="text-sm text-muted">Auto-copy on finish</span>
           <button
             type="button"
@@ -119,9 +199,9 @@ export function SettingsDrawer({ model }: SettingsDrawerProps) {
           <p className="text-xs leading-5 text-muted">
             “plus”, “minus”, “times”, “divided by”
             <br />
-            “open bracket”, “close bracket”, “percent of”, “squared”
+            “open bracket”, “percent of”, “squared”
             <br />
-            “divide that by” groups everything before it
+            “पाँच जमा दस”, “दस भाग दो”, “साफ करो”
             <br />
             “clear”, “undo”, “copy”
           </p>

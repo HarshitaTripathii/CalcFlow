@@ -13,7 +13,11 @@ function api(): CalcFlowTestApi {
 }
 
 function pressVoiceShortcut() {
-  fireEvent.keyDown(document, { key: " ", altKey: true });
+  fireEvent.keyDown(document, {
+    key: " ",
+    ctrlKey: true,
+    shiftKey: true,
+  });
 }
 
 function startVoice() {
@@ -243,6 +247,7 @@ describe("settings", () => {
     expect(within(drawer).getByText("Shortcut")).toBeTruthy();
 
     const recorder = screen.getByTestId("shortcut-recorder");
+    expect(recorder.textContent).toBe("Ctrl + Shift + Space");
     await user.click(recorder);
     expect(recorder.textContent).toContain("Press keys");
     fireEvent.keyDown(recorder, { key: "K", ctrlKey: true, shiftKey: true });
@@ -315,11 +320,11 @@ describe("settings", () => {
     expect(screen.getByTestId("mode-hold").getAttribute("aria-pressed")).toBe("true");
     fireEvent.keyDown(document, { key: "Escape" });
 
-    fireEvent.keyDown(document, { key: " ", altKey: true });
+    fireEvent.keyDown(document, { key: " ", ctrlKey: true, shiftKey: true });
     expect(screen.getByTestId("voice-button").getAttribute("data-listening")).toBe(
       "true",
     );
-    fireEvent.keyUp(document, { key: " ", altKey: true });
+    fireEvent.keyUp(document, { key: " ", ctrlKey: true, shiftKey: true });
     expect(screen.getByTestId("voice-button").getAttribute("data-listening")).toBe(
       "false",
     );
@@ -340,9 +345,11 @@ describe("settings", () => {
     expect(state.result).toBe("9");
     expect(state.keypadOpen).toBe(true);
     expect(state.settings).toEqual({
-      shortcut: "Alt+Space",
+      shortcut: "Ctrl+Shift+Space",
       mode: "toggle",
       autoCopy: false,
+      language: "en-IN",
+      engine: "auto",
     });
     expect(api().clipboard.writes()).toEqual(["9"]);
   });

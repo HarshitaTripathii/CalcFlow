@@ -3,6 +3,8 @@ import {
   SETTINGS_STORAGE_KEY,
   type ListeningMode,
   type Settings,
+  type VoiceEngine,
+  type VoiceLanguage,
 } from "../types";
 import { isValidShortcut } from "../utils/shortcut";
 
@@ -21,15 +23,32 @@ export function sanitizeSettings(raw: unknown): Settings {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_SETTINGS };
   const value = raw as Partial<Settings>;
   const mode: ListeningMode = value.mode === "hold" ? "hold" : "toggle";
+  const language: VoiceLanguage = value.language === "hi-IN" ? "hi-IN" : "en-IN";
+  const engine: VoiceEngine =
+    value.engine === "browser" || value.engine === "offline"
+      ? value.engine
+      : "auto";
+
+  // "Alt+Space" was the old default. On Windows it opens the window menu and
+  // never reaches the page, so migrate legacy saved settings once. Newer saves
+  // include language/engine and may legitimately choose Alt+Space.
+  const legacy = value.language === undefined && value.engine === undefined;
+  const shortcut =
+    legacy && value.shortcut === "Alt+Space"
+      ? DEFAULT_SETTINGS.shortcut
+      : isValidShortcut(value.shortcut)
+        ? value.shortcut
+        : DEFAULT_SETTINGS.shortcut;
+
   return {
-    shortcut: isValidShortcut(value.shortcut)
-      ? value.shortcut
-      : DEFAULT_SETTINGS.shortcut,
+    shortcut,
     mode,
     autoCopy:
       typeof value.autoCopy === "boolean"
         ? value.autoCopy
         : DEFAULT_SETTINGS.autoCopy,
+    language,
+    engine,
   };
 }
 

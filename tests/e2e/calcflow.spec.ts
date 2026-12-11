@@ -8,9 +8,7 @@ async function openApp(page: Page, path = "/") {
 }
 
 async function pressVoiceShortcut(page: Page) {
-  await page.keyboard.down("Alt");
-  await page.keyboard.press("Space");
-  await page.keyboard.up("Alt");
+  await page.keyboard.press("Control+Shift+Space");
 }
 
 async function injectInterim(page: Page, text: string) {
@@ -84,7 +82,8 @@ async function pressVoiceShortcutInPip(page: Page) {
     pipWindow.document.dispatchEvent(
       new pipWindow.KeyboardEvent("keydown", {
         key: " ",
-        altKey: true,
+        ctrlKey: true,
+        shiftKey: true,
         bubbles: true,
       }),
     );
@@ -152,6 +151,55 @@ test.describe("CalcFlow", () => {
     await copy.click();
     await expect(copy).toHaveAttribute("data-copied", "true");
     expect(await clipboardWrites(page)).toEqual(["3"]);
+  });
+
+  test("Hindi voice converts Devanagari words and calculates", async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId("settings-button").click();
+    await page.getByTestId("language-hi").click();
+    await page.keyboard.press("Escape");
+
+    await pressVoiceShortcut(page);
+    await injectFinal(page, "पाँच जमा दस");
+    await expect(page.getByTestId("expression-input")).toHaveValue("5 + 10");
+    await expect(page.getByTestId("result")).toHaveText("15");
+    expect(await page.getByTestId("expression-input").inputValue()).not.toMatch(
+      /जमा|पाँच/,
+    );
+
+    await pressVoiceShortcut(page);
+    await expect(page.getByTestId("voice-button")).toHaveAttribute(
+      "data-listening",
+      "false",
+    );
+  });
+
+  test("browser voice failure is visible and switches to offline AI", async ({
+    page,
+  }) => {
+    await openApp(page);
+    const voice = page.getByTestId("voice-button");
+
+    await pressVoiceShortcut(page);
+    await expect(voice).toHaveAttribute("data-listening", "true");
+    await page.evaluate(() => window.__CALCFLOW_TEST__?.speech.error("network"));
+
+    await expect(voice).toHaveAttribute("data-voice-state", "error");
+    await expect(page.getByTestId("voice-status")).toContainText(
+      "Use the free Offline AI instead",
+    );
+    const retry = page.getByTestId("retry-offline");
+    await expect(retry).toBeVisible();
+
+    await retry.click();
+    await expect(voice).toHaveAttribute("data-listening", "true");
+    const stored = await page.evaluate(() =>
+      JSON.parse(window.localStorage.getItem("calcflow.settings.v1") ?? "{}"),
+    );
+    expect(stored.engine).toBe("offline");
+
+    await pressVoiceShortcut(page);
+    await expect(voice).toHaveAttribute("data-listening", "false");
   });
 
   test("auto-copy on finish writes the final result to the clipboard", async ({
@@ -241,6 +289,16 @@ test.describe("CalcFlow", () => {
       "aria-checked",
       "true",
     );
+    await page.getByTestId("language-hi").click();
+    await expect(page.getByTestId("language-hi")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await page.getByTestId("engine-offline").click();
+    await expect(page.getByTestId("engine-offline")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await page.keyboard.press("Escape");
 
     const stored = await page.evaluate(() =>
@@ -250,6 +308,8 @@ test.describe("CalcFlow", () => {
       shortcut: "Ctrl+Shift+K",
       mode: "toggle",
       autoCopy: true,
+      language: "hi-IN",
+      engine: "offline",
     });
 
     await page.reload();
@@ -261,6 +321,14 @@ test.describe("CalcFlow", () => {
     );
     await expect(page.getByTestId("auto-copy")).toHaveAttribute(
       "aria-checked",
+      "true",
+    );
+    await expect(page.getByTestId("language-hi")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("engine-offline")).toHaveAttribute(
+      "aria-pressed",
       "true",
     );
     await page.keyboard.press("Escape");
@@ -288,11 +356,13 @@ test.describe("CalcFlow", () => {
     await page.keyboard.press("Escape");
 
     const voice = page.getByTestId("voice-button");
-    await page.keyboard.down("Alt");
+    await page.keyboard.down("Control");
+    await page.keyboard.down("Shift");
     await page.keyboard.down("Space");
     await expect(voice).toHaveAttribute("data-listening", "true");
     await page.keyboard.up("Space");
-    await page.keyboard.up("Alt");
+    await page.keyboard.up("Shift");
+    await page.keyboard.up("Control");
     await expect(voice).toHaveAttribute("data-listening", "false");
   });
 
