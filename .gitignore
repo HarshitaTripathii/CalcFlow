@@ -1,8 +1,2 @@
-node_modules
-dist
-dist-e2e
-test-results
-playwright-report
-*.local
+node_modules/
 .DS_Store
-*.tsbuildinfo

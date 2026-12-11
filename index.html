@@ -6,13 +6,159 @@
     <meta name="theme-color" content="#0D0F14" />
     <meta
       name="description"
-      content="CalcFlow — a minimal, voice-first calculator that can float always on top."
+      content="CalcFlow — a fast, minimal calculator with history and scientific functions."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
     <title>CalcFlow</title>
+    <script type="module" src="./js/app.js"></script>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <main class="page">
+      <section class="calculator" aria-label="Calculator">
+        <header class="topbar">
+          <span class="brand">CalcFlow</span>
+          <div class="topbar-actions">
+            <button
+              type="button"
+              id="scientificToggle"
+              class="icon-button"
+              aria-label="Scientific keypad"
+              aria-pressed="false"
+              title="Scientific keypad"
+            >
+              <span aria-hidden="true" class="fx">ƒx</span>
+            </button>
+            <button
+              type="button"
+              id="historyToggle"
+              class="icon-button"
+              aria-label="History"
+              aria-expanded="false"
+              title="History"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.25"></circle>
+                <path d="M12 7.5v5l3 1.8"></path>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="display">
+          <div id="expression" class="expression" aria-label="Expression"></div>
+          <div class="result-row">
+            <div id="result" class="result" aria-live="polite">0</div>
+            <button
+              type="button"
+              id="copyButton"
+              class="copy-button"
+              aria-label="Copy result"
+              title="Copy result"
+              disabled
+            >
+              <svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+                <path d="M5 15V6a2 2 0 0 1 2-2h9"></path>
+              </svg>
+              <svg class="check-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m5 12.5 4.2 4.2L19 7"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+
+        <section
+          id="historyPanel"
+          class="history-panel"
+          aria-label="Calculation history"
+          hidden
+        >
+          <div class="history-head">
+            <h2>History</h2>
+            <button type="button" id="clearHistory" class="text-button">
+              Clear
+            </button>
+          </div>
+          <p id="historyEmpty" class="history-empty">No calculations yet.</p>
+          <ul id="historyList" class="history-list"></ul>
+        </section>
+
+        <section
+          id="scientificPad"
+          class="scientific"
+          aria-label="Scientific keypad"
+          hidden
+        >
+          <div class="scientific-toolbar">
+            <button
+              type="button"
+              id="angleToggle"
+              class="pill"
+              aria-label="Toggle angle mode"
+            >
+              DEG
+            </button>
+            <button
+              type="button"
+              id="ansButton"
+              class="pill"
+              aria-label="Insert last answer"
+            >
+              Ans
+            </button>
+          </div>
+          <div class="scientific-grid">
+            <button type="button" data-insert="sin(" data-key="sin">sin</button>
+            <button type="button" data-insert="cos(" data-key="cos">cos</button>
+            <button type="button" data-insert="tan(" data-key="tan">tan</button>
+            <button type="button" data-insert="sqrt(" data-key="sqrt">√</button>
+            <button type="button" data-insert="ln(" data-key="ln">ln</button>
+            <button type="button" data-insert="log(" data-key="log">log</button>
+            <button type="button" data-insert="^2" data-key="square">x²</button>
+            <button type="button" data-insert="^" data-key="power">xʸ</button>
+            <button type="button" data-insert="pi" data-key="pi">π</button>
+            <button type="button" data-insert="e" data-key="e">e</button>
+            <button type="button" data-insert="!" data-key="factorial">!</button>
+            <button type="button" data-insert="abs(" data-key="abs">abs</button>
+          </div>
+        </section>
+
+        <section class="keypad" aria-label="Keypad">
+          <button type="button" class="key utility" data-action="clear" data-key="clear">C</button>
+          <button type="button" class="key operator" data-insert="(" data-key="open">(</button>
+          <button type="button" class="key operator" data-insert=")" data-key="close">)</button>
+          <button type="button" class="key utility" data-action="backspace" data-key="backspace" aria-label="Backspace">⌫</button>
+
+          <button type="button" class="key" data-insert="7" data-key="7">7</button>
+          <button type="button" class="key" data-insert="8" data-key="8">8</button>
+          <button type="button" class="key" data-insert="9" data-key="9">9</button>
+          <button type="button" class="key operator" data-action="operator" data-value="/" data-key="divide">÷</button>
+
+          <button type="button" class="key" data-insert="4" data-key="4">4</button>
+          <button type="button" class="key" data-insert="5" data-key="5">5</button>
+          <button type="button" class="key" data-insert="6" data-key="6">6</button>
+          <button type="button" class="key operator" data-action="operator" data-value="*" data-key="multiply">×</button>
+
+          <button type="button" class="key" data-insert="1" data-key="1">1</button>
+          <button type="button" class="key" data-insert="2" data-key="2">2</button>
+          <button type="button" class="key" data-insert="3" data-key="3">3</button>
+          <button type="button" class="key operator" data-action="operator" data-value="-" data-key="subtract">−</button>
+
+          <button type="button" class="key operator" data-insert="%" data-key="percent">%</button>
+          <button type="button" class="key" data-insert="0" data-key="0">0</button>
+          <button type="button" class="key" data-insert="." data-key="decimal">.</button>
+          <button type="button" class="key operator" data-action="operator" data-value="+" data-key="add">+</button>
+
+          <button type="button" class="key equals" data-action="equals" data-key="equals">=</button>
+        </section>
+
+        <p class="hint">Type anywhere · Enter to calculate · Esc to clear</p>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </body>
 </html>

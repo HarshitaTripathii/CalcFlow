@@ -1,5 +1,0 @@
-[test]
-preload = ["./tests/setup.ts"]
-# Nested local clones are workspace artifacts, not part of this test suite.
-# E2E specs run through Playwright only.
-pathIgnorePatterns = ["CalcFlow/**", "CalcFlow-1/**", "tests/e2e/**"]
