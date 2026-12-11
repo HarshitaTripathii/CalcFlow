@@ -4,7 +4,8 @@ A minimal, voice-first calculator that can float always on top.
 
 Speak calculations naturally — “thirty two plus forty seven minus sixty four
 divide that by five” or “पाँच जमा दस” — and CalcFlow streams real math symbols,
-shows a live result, and can copy the answer automatically. Browser speech is
+shows a live result, keeps a visible transcript of everything heard, and can
+copy the answer automatically. Browser speech is
 used first; a fully local Whisper AI fallback works without an API key when the
 browser's voice service is unavailable. A standard keypad, custom shortcut,
 toggle/hold trigger, and a Document Picture-in-Picture floating window are

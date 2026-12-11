@@ -174,6 +174,51 @@ describe("voice flow", () => {
     );
   });
 
+  test("keeps multi-part speech, transcript history, and cross-session continuation", async () => {
+    render(<App />);
+    startVoice();
+
+    await act(async () => {
+      api().speech.final("5 + 5");
+    });
+    expect(
+      (screen.getByTestId("expression-input") as HTMLTextAreaElement).value,
+    ).toBe("5 + 5");
+    expect(screen.getByTestId("result").textContent).toBe("10");
+    expect(screen.getByTestId("transcript").textContent).toBe("5 + 5");
+
+    await act(async () => {
+      api().speech.final("+ 10");
+    });
+    expect(
+      (screen.getByTestId("expression-input") as HTMLTextAreaElement).value,
+    ).toBe("5 + 5 + 10");
+    expect(screen.getByTestId("result").textContent).toBe("20");
+    expect(screen.getByTestId("transcript").textContent).toBe("5 + 5 + 10");
+
+    pressVoiceShortcut();
+    expect(
+      (screen.getByTestId("expression-input") as HTMLTextAreaElement).value,
+    ).toBe("5 + 5 + 10");
+    expect(screen.getByTestId("result").textContent).toBe("20");
+    expect(screen.getByTestId("transcript").textContent).toBe("5 + 5 + 10");
+
+    // A new utterance that begins with an operator continues the expression.
+    pressVoiceShortcut();
+    await act(async () => {
+      api().speech.final("+ 7");
+    });
+    expect(
+      (screen.getByTestId("expression-input") as HTMLTextAreaElement).value,
+    ).toBe("5 + 5 + 10 + 7");
+    expect(screen.getByTestId("result").textContent).toBe("27");
+    expect(screen.getByTestId("transcript").textContent).toBe(
+      "5 + 5 + 10 · + 7",
+    );
+
+    pressVoiceShortcut();
+  });
+
   test("handles clear, undo, and copy commands", async () => {
     render(<App />);
     startVoice();
@@ -200,6 +245,7 @@ describe("voice flow", () => {
     expect((screen.getByTestId("expression-input") as HTMLTextAreaElement).value).toBe(
       "",
     );
+    expect(screen.queryByTestId("transcript")).toBeNull();
 
     pressVoiceShortcut();
   });

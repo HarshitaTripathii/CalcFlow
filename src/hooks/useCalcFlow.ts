@@ -42,6 +42,7 @@ export interface CalcFlowModel {
   displayExpression: string;
   result: string | null;
   resultValue: number | null;
+  spokenTranscript: string;
   listening: boolean;
   speechSupported: boolean;
   voiceStatus: VoiceStatus;
@@ -73,6 +74,12 @@ export interface CalcFlowModel {
 
 function combine(left: string, right: string): string {
   return [left.trim(), right.trim()].filter(Boolean).join(" ");
+}
+
+function combineTranscript(prefix: string, text: string): string {
+  if (!prefix.trim()) return text.trim();
+  if (!text.trim()) return prefix.trim();
+  return `${prefix.trim()} · ${text.trim()}`;
 }
 
 function appendKey(current: string, key: string): string {
@@ -120,6 +127,7 @@ export function useCalcFlow(): CalcFlowModel {
   const [keypadOpen, setKeypadOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [spokenTranscript, setSpokenTranscript] = useState("");
   const [voiceStatus, setVoiceStatusState] = useState<VoiceStatus>(IDLE_VOICE);
   const [recordingShortcut, setRecordingShortcut] = useState(false);
   const [speechSupported] = useState(() => speech.isSupported());
@@ -129,9 +137,14 @@ export function useCalcFlow(): CalcFlowModel {
   const listeningRef = useRef(false);
   const sessionActiveRef = useRef(false);
   const voiceBaseRef = useRef("");
-  const voiceFinalsRef = useRef("");
-  const voiceInterimRef = useRef("");
+  const voiceFinalSnapshotRef = useRef("");
+  const voiceInterimSnapshotRef = useRef("");
+  const voiceInitialExpressionRef = useRef("");
+  const voicePreviousTranscriptRef = useRef("");
+  const voiceTranscriptPrefixRef = useRef("");
+  const voiceBaseLockedRef = useRef(false);
   const voiceUsedRef = useRef(false);
+  const spokenTranscriptRef = useRef("");
   const voiceStatusRef = useRef<VoiceStatus>(IDLE_VOICE);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -144,6 +157,11 @@ export function useCalcFlow(): CalcFlowModel {
   const setListening = useCallback((value: boolean) => {
     listeningRef.current = value;
     setListeningState(value);
+  }, []);
+
+  const setTranscript = useCallback((value: string) => {
+    spokenTranscriptRef.current = value;
+    setSpokenTranscript(value);
   }, []);
 
   const setVoiceStatus = useCallback((value: VoiceStatus) => {
@@ -176,8 +194,12 @@ export function useCalcFlow(): CalcFlowModel {
 
   const resetVoiceBuffers = useCallback(() => {
     voiceBaseRef.current = "";
-    voiceFinalsRef.current = "";
-    voiceInterimRef.current = "";
+    voiceFinalSnapshotRef.current = "";
+    voiceInterimSnapshotRef.current = "";
+    voiceInitialExpressionRef.current = "";
+    voicePreviousTranscriptRef.current = "";
+    voiceTranscriptPrefixRef.current = "";
+    voiceBaseLockedRef.current = false;
     voiceUsedRef.current = false;
   }, []);
 
@@ -194,55 +216,66 @@ export function useCalcFlow(): CalcFlowModel {
       if (!command) return;
       if (command === "clear") {
         applyExpression("");
+        setTranscript("");
         voiceBaseRef.current = "";
-        voiceFinalsRef.current = "";
-        voiceInterimRef.current = "";
+        voiceFinalSnapshotRef.current = "";
+        voiceInterimSnapshotRef.current = "";
+        voiceTranscriptPrefixRef.current = "";
       } else if (command === "undo") {
         const next = removeLastToken(expressionRef.current);
         applyExpression(next);
+        setTranscript("");
         voiceBaseRef.current = next;
-        voiceFinalsRef.current = "";
-        voiceInterimRef.current = "";
+        voiceBaseLockedRef.current = true;
+        voiceFinalSnapshotRef.current = "";
+        voiceInterimSnapshotRef.current = "";
+        voiceTranscriptPrefixRef.current = "";
       } else if (command === "copy") {
         void copyText();
       }
     },
-    [applyExpression, copyText],
+    [applyExpression, copyText, setTranscript],
   );
 
-  const applyVoiceParts = useCallback(() => {
-    const spoken = combine(voiceFinalsRef.current, voiceInterimRef.current);
-    if (!spoken) return;
-    const parsed = parseSpokenMath(spoken);
-    if (!parsed.recognized || parsed.command || !parsed.expression) return;
-    const next = combine(voiceBaseRef.current, parsed.expression);
-    applyExpression(next);
-  }, [applyExpression]);
+  /**
+   * Apply a full speech snapshot. Final and interim text are parsed together,
+   * so a later final result can never erase earlier spoken math.
+   */
+  const applyTranscript = useCallback(
+    (finalText: string, interimText: string) => {
+      voiceFinalSnapshotRef.current = finalText;
+      voiceInterimSnapshotRef.current = interimText;
+      const full = combine(finalText, interimText);
+      // Commands such as "copy" emit an empty snapshot; keep the visible
+      // history unless the command itself explicitly cleared it.
+      if (!full) return;
 
-  const processFinalText = useCallback(
-    (text: string) => {
-      const value = text.trim();
-      if (!value) return;
-      const command = detectVoiceCommand(value);
-      if (command) {
-        handleCommand(command);
+      const parsed = parseSpokenMath(full);
+      if (!parsed.recognized || parsed.command || !parsed.expression) {
+        setTranscript(combineTranscript(voiceTranscriptPrefixRef.current, full));
         return;
       }
-      voiceFinalsRef.current = combine(voiceFinalsRef.current, value);
-      voiceInterimRef.current = "";
+
+      if (!voiceBaseLockedRef.current) {
+        const previous = voiceInitialExpressionRef.current.trim();
+        const continuing =
+          Boolean(previous) &&
+          (/[+\-*/^%(]$/.test(previous) ||
+            /^[+\-*/^%]/.test(parsed.expression));
+        voiceBaseRef.current = continuing ? previous : "";
+        if (finalText.trim()) voiceBaseLockedRef.current = true;
+      }
+
+      const next = combine(voiceBaseRef.current, parsed.expression);
+      applyExpression(next);
+      setTranscript(combineTranscript(voiceTranscriptPrefixRef.current, full));
       voiceUsedRef.current = true;
-      applyVoiceParts();
     },
-    [applyVoiceParts, handleCommand],
+    [applyExpression, setTranscript],
   );
 
   const finishVoiceSession = useCallback(() => {
     if (!sessionActiveRef.current) return;
-
-    const pending = voiceInterimRef.current.trim();
-    if (pending) {
-      processFinalText(pending);
-    }
 
     sessionActiveRef.current = false;
     setListening(false);
@@ -257,13 +290,7 @@ export function useCalcFlow(): CalcFlowModel {
     if (wasVoice && usesAutoCopy && result) {
       void copyText(result);
     }
-  }, [
-    copyText,
-    processFinalText,
-    resetVoiceBuffers,
-    setListening,
-    setVoiceStatus,
-  ]);
+  }, [copyText, resetVoiceBuffers, setListening, setVoiceStatus]);
 
   const handleSpeechEvent = useCallback(
     (event: SpeechServiceEvent) => {
@@ -272,6 +299,8 @@ export function useCalcFlow(): CalcFlowModel {
           if (!sessionActiveRef.current) {
             sessionActiveRef.current = true;
             const current = expressionRef.current.trim();
+            voiceInitialExpressionRef.current = current;
+            voicePreviousTranscriptRef.current = spokenTranscriptRef.current;
             voiceBaseRef.current = /[+\-*/^%(]$/.test(current) ? current : "";
           }
           setListening(true);
@@ -303,16 +332,15 @@ export function useCalcFlow(): CalcFlowModel {
           if (event.state === "listening") setListening(true);
           break;
         }
-        case "result": {
+        case "transcript": {
           if (!sessionActiveRef.current) return;
           setListening(true);
-          if (event.isFinal) {
-            processFinalText(event.text);
-          } else {
-            voiceInterimRef.current = event.text;
-            voiceUsedRef.current = true;
-            applyVoiceParts();
-          }
+          applyTranscript(event.finalText, event.interimText);
+          break;
+        }
+        case "command": {
+          if (!sessionActiveRef.current) return;
+          handleCommand(event.command);
           break;
         }
         case "end": {
@@ -336,9 +364,9 @@ export function useCalcFlow(): CalcFlowModel {
       }
     },
     [
-      applyVoiceParts,
+      applyTranscript,
       finishVoiceSession,
-      processFinalText,
+      handleCommand,
       resetVoiceBuffers,
       setListening,
       setVoiceStatus,
@@ -369,16 +397,22 @@ export function useCalcFlow(): CalcFlowModel {
         return;
       }
 
-      // A finished expression is replaced by the first transcript; starting and
-      // stopping without speaking leaves it untouched. A half-typed expression
-      // (for example "32 +") is kept so voice can finish it.
+      // A finished expression is replaced by a new complete utterance. If the
+      // expression ends with an operator, or the new utterance begins with one,
+      // voice continues the existing expression instead.
       const current = expressionRef.current.trim();
       const continuing = /[+\-*/^%(]$/.test(current);
       voiceBaseRef.current = continuing ? current : "";
+      voiceInitialExpressionRef.current = current;
+      voicePreviousTranscriptRef.current = spokenTranscriptRef.current;
+      // Transcript history accumulates across utterances until Clear/undo or a
+      // manual edit. It must never vanish just because recognition restarted.
+      voiceTranscriptPrefixRef.current = spokenTranscriptRef.current;
+      voiceBaseLockedRef.current = false;
+      voiceFinalSnapshotRef.current = "";
+      voiceInterimSnapshotRef.current = "";
 
       sessionActiveRef.current = true;
-      voiceFinalsRef.current = "";
-      voiceInterimRef.current = "";
       voiceUsedRef.current = false;
       setListening(false);
       setVoiceStatus({
@@ -435,20 +469,23 @@ export function useCalcFlow(): CalcFlowModel {
   const setExpression = useCallback(
     (value: string) => {
       if (sessionActiveRef.current) cancelVoiceSession();
+      setTranscript("");
       applyExpression(value);
     },
-    [applyExpression, cancelVoiceSession],
+    [applyExpression, cancelVoiceSession, setTranscript],
   );
 
   const clear = useCallback(() => {
     if (sessionActiveRef.current) cancelVoiceSession();
+    setTranscript("");
     applyExpression("");
-  }, [applyExpression, cancelVoiceSession]);
+  }, [applyExpression, cancelVoiceSession, setTranscript]);
 
   const backspace = useCallback(() => {
     if (sessionActiveRef.current) cancelVoiceSession();
+    setTranscript("");
     applyExpression(removeLastToken(expressionRef.current));
-  }, [applyExpression, cancelVoiceSession]);
+  }, [applyExpression, cancelVoiceSession, setTranscript]);
 
   const copyResult = useCallback(async () => {
     await copyText();
@@ -469,9 +506,17 @@ export function useCalcFlow(): CalcFlowModel {
         return;
       }
       if (sessionActiveRef.current) cancelVoiceSession();
+      setTranscript("");
       applyExpression(appendKey(expressionRef.current, key));
     },
-    [applyExpression, backspace, cancelVoiceSession, clear, copyResult],
+    [
+      applyExpression,
+      backspace,
+      cancelVoiceSession,
+      clear,
+      copyResult,
+      setTranscript,
+    ],
   );
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
@@ -534,6 +579,7 @@ export function useCalcFlow(): CalcFlowModel {
     displayExpression,
     result: evaluation.text || null,
     resultValue: evaluation.value,
+    spokenTranscript,
     listening,
     speechSupported,
     voiceStatus,

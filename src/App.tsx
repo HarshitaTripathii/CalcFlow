@@ -62,6 +62,7 @@ export default function App() {
           displayExpression: current.displayExpression,
           result: current.result,
           resultValue: current.resultValue,
+          spokenTranscript: current.spokenTranscript,
           listening: current.listening,
           speechSupported: current.speechSupported,
           keypadOpen: current.keypadOpen,

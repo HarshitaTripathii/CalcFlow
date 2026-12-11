@@ -177,6 +177,16 @@ export function CalculatorSurface({
         </button>
       </div>
 
+      {model.spokenTranscript ? (
+        <div
+          data-testid="transcript"
+          aria-label="Spoken transcript"
+          className="mt-2.5 max-h-24 overflow-y-auto border-t border-line/70 pt-2 text-right text-xs leading-5 text-muted"
+        >
+          {model.spokenTranscript}
+        </div>
+      ) : null}
+
       <div className="mt-4 flex flex-col items-center">
         <button
           type="button"

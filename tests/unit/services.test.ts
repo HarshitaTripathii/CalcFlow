@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { SpeechService, type SpeechServiceEvent } from "../../src/services/speech";
-import { mapBrowserSpeechError } from "../../src/services/browserSpeech";
+import {
+  BrowserSpeechRecognizer,
+  mapBrowserSpeechError,
+} from "../../src/services/browserSpeech";
 import { resampleTo16k } from "../../src/services/localSpeech";
 import { ClipboardServiceImpl } from "../../src/services/clipboard";
 import { copyStylesToWindow, fitPipWindow } from "../../src/services/pip";
@@ -25,12 +28,55 @@ describe("speech service mock adapter", () => {
     expect(events.map((event) => event.type)).toEqual([
       "status",
       "start",
-      "result",
-      "result",
+      "transcript",
+      "transcript",
       "end",
     ]);
     expect(events[0]).toMatchObject({ type: "status", state: "listening" });
     expect(events[1]).toMatchObject({ type: "start", engine: "mock" });
+    expect(events[2]).toMatchObject({
+      type: "transcript",
+      finalText: "",
+      interimText: "twenty five plus five",
+    });
+    expect(events[3]).toMatchObject({
+      type: "transcript",
+      finalText: "twenty five plus five",
+      interimText: "",
+    });
+  });
+
+  test("keeps every final chunk in the transcript snapshot", () => {
+    const service = new SpeechService(true);
+    const events: SpeechServiceEvent[] = [];
+    service.subscribe((event) => events.push(event));
+
+    service.start();
+    service.testInjectResult("5 + 5", true);
+    service.testInjectResult("+ 10", true);
+
+    const transcripts = events.filter(
+      (event) => event.type === "transcript",
+    ) as Array<Extract<SpeechServiceEvent, { type: "transcript" }>>;
+    expect(transcripts.at(-1)).toMatchObject({
+      finalText: "5 + 5 + 10",
+      interimText: "",
+    });
+  });
+
+  test("commands are emitted separately from the transcript", () => {
+    const service = new SpeechService(true);
+    const events: SpeechServiceEvent[] = [];
+    service.subscribe((event) => events.push(event));
+
+    service.start();
+    service.testInjectResult("clear", true);
+    expect(events.some((event) => event.type === "command")).toBe(true);
+    expect(events.at(-1)).toMatchObject({
+      type: "transcript",
+      finalText: "",
+      interimText: "",
+    });
   });
 
   test("injecting a result without start simulates microphone state", () => {
@@ -43,9 +89,9 @@ describe("speech service mock adapter", () => {
     expect(events[0]).toMatchObject({ type: "status", state: "listening" });
     expect(events[1]).toMatchObject({ type: "start", engine: "mock" });
     expect(events[2]).toEqual({
-      type: "result",
-      text: "six times seven",
-      isFinal: true,
+      type: "transcript",
+      finalText: "six times seven",
+      interimText: "",
       engine: "mock",
     });
     service.testEnd();
@@ -60,6 +106,112 @@ describe("speech service mock adapter", () => {
     service.testError("no-speech");
     expect(events.some((event) => event.type === "error")).toBe(true);
     expect(service.isListening()).toBe(false);
+  });
+});
+
+describe("browser voice auto-restart", () => {
+  test("restarts unexpected endings and keeps the transcript snapshot", async () => {
+    const originalWebkit = (window as unknown as Record<string, unknown>)
+      .webkitSpeechRecognition;
+    const originalStandard = (window as unknown as Record<string, unknown>)
+      .SpeechRecognition;
+
+    class FakeRecognition {
+      static instances: FakeRecognition[] = [];
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      maxAlternatives = 1;
+      onstart: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      onerror: ((event: { error: string }) => void) | null = null;
+      onresult:
+        | ((event: {
+            resultIndex: number;
+            results: {
+              length: number;
+              [index: number]: {
+                isFinal: boolean;
+                length: number;
+                [index: number]: { transcript: string };
+              };
+            };
+          }) => void)
+        | null = null;
+
+      constructor() {
+        FakeRecognition.instances.push(this);
+      }
+
+      start(): void {
+        this.onstart?.();
+      }
+
+      stop(): void {
+        this.onend?.();
+      }
+
+      abort(): void {
+        this.onend?.();
+      }
+
+      emitFinal(text: string): void {
+        this.onresult?.({
+          resultIndex: 0,
+          results: {
+            length: 1,
+            0: { isFinal: true, length: 1, 0: { transcript: text } },
+          },
+        });
+      }
+    }
+
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    (window as unknown as Record<string, unknown>).SpeechRecognition = undefined;
+
+    const transcripts: string[] = [];
+    let ended = 0;
+    const recognizer = new BrowserSpeechRecognizer();
+    recognizer.start("en-IN", {
+      onStart: () => {},
+      onStatus: () => {},
+      onTranscript: (finalText) => {
+        if (finalText) transcripts.push(finalText);
+      },
+      onCommand: () => {},
+      onError: () => {},
+      onEnd: () => {
+        ended += 1;
+      },
+    });
+
+    expect(FakeRecognition.instances.length).toBe(1);
+    FakeRecognition.instances[0]!.emitFinal("5 + 5");
+    expect(transcripts.at(-1)).toBe("5 + 5");
+
+    // Chrome ending after a pause must not finalize/drop the session.
+    FakeRecognition.instances[0]!.onend?.();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(FakeRecognition.instances.length).toBe(2);
+
+    // Silence ("no-speech") must also keep the session alive.
+    FakeRecognition.instances[1]!.onerror?.({ error: "no-speech" });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(FakeRecognition.instances.length).toBe(3);
+    expect(ended).toBe(0);
+
+    FakeRecognition.instances[2]!.emitFinal("+ 10");
+    expect(transcripts.at(-1)).toBe("5 + 5 + 10");
+    expect(ended).toBe(0);
+
+    recognizer.stop();
+    expect(ended).toBe(1);
+
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      originalWebkit;
+    (window as unknown as Record<string, unknown>).SpeechRecognition =
+      originalStandard;
   });
 });
 

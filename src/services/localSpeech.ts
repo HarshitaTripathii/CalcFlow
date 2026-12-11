@@ -1,4 +1,8 @@
 import type { VoiceLanguage } from "../types";
+import {
+  detectVoiceCommand,
+  type VoiceCommand,
+} from "../utils/mathParser";
 
 const MODEL_ID = "onnx-community/whisper-base";
 /** Quantised files are about 80 MB in total; shown in the first-use status. */
@@ -17,7 +21,8 @@ export interface LocalSpeechCallbacks {
     message: string,
     progress?: number | null,
   ) => void;
-  onResult: (text: string, isFinal: boolean) => void;
+  onTranscript: (finalText: string, interimText: string) => void;
+  onCommand: (command: VoiceCommand) => void;
   onError: (error: LocalVoiceError) => void;
   onEnd: () => void;
 }
@@ -391,7 +396,13 @@ export class LocalSpeechRecognizer {
           return;
         }
 
-        callbacks.onResult(clean, true);
+        const command = detectVoiceCommand(clean);
+        if (command) {
+          callbacks.onCommand(command);
+          callbacks.onTranscript("", "");
+        } else {
+          callbacks.onTranscript(clean, "");
+        }
         this.emitEnd();
       } catch {
         if (this.cancelled) return;

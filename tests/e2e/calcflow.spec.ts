@@ -153,6 +153,39 @@ test.describe("CalcFlow", () => {
     expect(await clipboardWrites(page)).toEqual(["3"]);
   });
 
+  test("keeps the full expression and transcript across phrases", async ({
+    page,
+  }) => {
+    await openApp(page);
+    const input = page.getByTestId("expression-input");
+    const result = page.getByTestId("result");
+    const transcript = page.getByTestId("transcript");
+
+    await pressVoiceShortcut(page);
+    await injectFinal(page, "5 + 5");
+    await expect(input).toHaveValue("5 + 5");
+    await expect(result).toHaveText("10");
+    await expect(transcript).toHaveText("5 + 5");
+
+    await injectFinal(page, "+ 10");
+    await expect(input).toHaveValue("5 + 5 + 10");
+    await expect(result).toHaveText("20");
+    await expect(transcript).toHaveText("5 + 5 + 10");
+
+    // Stopping must not erase the expression or the spoken history.
+    await pressVoiceShortcut(page);
+    await expect(result).toHaveText("20");
+    await expect(transcript).toHaveText("5 + 5 + 10");
+
+    // A new utterance beginning with an operator continues the same expression.
+    await pressVoiceShortcut(page);
+    await injectFinal(page, "+ 7");
+    await expect(input).toHaveValue("5 + 5 + 10 + 7");
+    await expect(result).toHaveText("27");
+    await expect(transcript).toHaveText("5 + 5 + 10 · + 7");
+    await pressVoiceShortcut(page);
+  });
+
   test("Hindi voice converts Devanagari words and calculates", async ({ page }) => {
     await openApp(page);
     await page.getByTestId("settings-button").click();

@@ -10,6 +10,7 @@ export interface CalcFlowTestState {
   displayExpression: string;
   result: string | null;
   resultValue: number | null;
+  spokenTranscript: string;
   listening: boolean;
   speechSupported: boolean;
   keypadOpen: boolean;

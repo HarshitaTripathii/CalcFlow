@@ -1,4 +1,12 @@
 import type { VoiceLanguage } from "../types";
+import {
+  detectVoiceCommand,
+  type VoiceCommand,
+} from "../utils/mathParser";
+
+function combine(left: string, right: string): string {
+  return [left.trim(), right.trim()].filter(Boolean).join(" ");
+}
 
 export type BrowserSpeechErrorCode =
   | "unsupported"
@@ -25,7 +33,9 @@ export interface BrowserSpeechCallbacks {
     message: string,
     progress?: number | null,
   ) => void;
-  onResult: (text: string, isFinal: boolean) => void;
+  /** Full final and interim snapshots, never a single disappearing chunk. */
+  onTranscript: (finalText: string, interimText: string) => void;
+  onCommand: (command: VoiceCommand) => void;
   onError: (error: MappedVoiceError) => void;
   onEnd: () => void;
 }
@@ -180,11 +190,20 @@ export class BrowserSpeechRecognizer {
   private recognition: NativeRecognition | null = null;
   private callbacks: BrowserSpeechCallbacks | null = null;
   private startTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private cancelled = false;
   private ended = false;
   private failed = false;
+  private stopping = false;
   private token = 0;
   private language: VoiceLanguage = "en-IN";
+  private constructorRef: NativeRecognitionConstructor | null = null;
+  private locally = false;
+  private priorFinalText = "";
+  private instanceFinalText = "";
+  private instanceInterimText = "";
+  private transcriptStartIndex = 0;
+  private restarts = 0;
 
   isSupported(): boolean {
     return getConstructor() !== null;
@@ -197,6 +216,14 @@ export class BrowserSpeechRecognizer {
     this.cancelled = false;
     this.ended = false;
     this.failed = false;
+    this.stopping = false;
+    this.priorFinalText = "";
+    this.instanceFinalText = "";
+    this.instanceInterimText = "";
+    this.transcriptStartIndex = 0;
+    this.restarts = 0;
+    this.constructorRef = null;
+    this.locally = false;
     const token = ++this.token;
 
     const Constructor = getConstructor();
@@ -264,15 +291,104 @@ export class BrowserSpeechRecognizer {
     }
 
     if (this.cancelled || token !== this.token) return;
-    this.beginRecognition(Constructor, locally);
+    this.constructorRef = Constructor;
+    this.locally = locally;
+    this.beginRecognition();
   }
 
-  private beginRecognition(
-    Constructor: NativeRecognitionConstructor,
-    locally: boolean,
-  ): void {
+  private handleRecognitionResults(event: NativeRecognitionEvent): void {
     const callbacks = this.callbacks;
     if (!callbacks) return;
+
+    // Detect commands only in newly finalized results. A command resets the
+    // snapshot baseline so old speech cannot be re-applied afterwards.
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const result = event.results[index];
+      if (!result?.isFinal) continue;
+      const text = result[0]?.transcript?.trim() ?? "";
+      if (!text) continue;
+      const command = detectVoiceCommand(text);
+      if (command) {
+        callbacks.onCommand(command);
+        // "copy" does not reset the calculation context; "clear"/"undo" do.
+        if (command === "clear" || command === "undo") {
+          this.priorFinalText = "";
+          this.instanceFinalText = "";
+          this.instanceInterimText = "";
+          this.transcriptStartIndex = index + 1;
+        }
+      }
+    }
+
+    let finalText = "";
+    let interimText = "";
+    for (
+      let index = this.transcriptStartIndex;
+      index < event.results.length;
+      index += 1
+    ) {
+      const result = event.results[index];
+      if (!result) continue;
+      const text = result[0]?.transcript?.trim() ?? "";
+      if (!text) continue;
+      if (result.isFinal) {
+        finalText = combine(finalText, text);
+      } else {
+        interimText = combine(interimText, text);
+      }
+    }
+
+    this.instanceFinalText = finalText;
+    this.instanceInterimText = interimText;
+    callbacks.onTranscript(combine(this.priorFinalText, finalText), interimText);
+  }
+
+  private handleRecognitionEnd(): void {
+    if (this.reconnectTimer) return;
+    this.recognition = null;
+    this.clearStartTimer();
+    if (this.ended || this.failed) return;
+
+    if (this.stopping || this.cancelled) {
+      this.emitEnd();
+      return;
+    }
+
+    // Chrome ends continuous recognition after a pause or a short network
+    // hiccup. Restart it silently and keep the same session/transcript so spoken
+    // math never collapses to the last word.
+    this.priorFinalText = combine(
+      combine(this.priorFinalText, this.instanceFinalText),
+      this.instanceInterimText,
+    );
+    this.instanceFinalText = "";
+    this.instanceInterimText = "";
+    this.transcriptStartIndex = 0;
+
+    if (this.restarts >= 50) {
+      this.fail({
+        code: "start-timeout",
+        message:
+          "Browser speech kept stopping. Use the free Offline AI instead.",
+        canRetryOffline: true,
+      });
+      return;
+    }
+
+    this.restarts += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.cancelled || this.stopping || this.ended || !this.constructorRef) {
+        return;
+      }
+      this.beginRecognition();
+    }, 120);
+  }
+
+  private beginRecognition(): void {
+    const callbacks = this.callbacks;
+    const Constructor = this.constructorRef;
+    if (!callbacks || !Constructor) return;
 
     let recognition: NativeRecognition;
     try {
@@ -290,7 +406,7 @@ export class BrowserSpeechRecognizer {
     recognition.interimResults = true;
     recognition.lang = this.language;
     recognition.maxAlternatives = 1;
-    if (locally && "processLocally" in recognition) {
+    if (this.locally && "processLocally" in recognition) {
       recognition.processLocally = true;
     }
 
@@ -299,20 +415,14 @@ export class BrowserSpeechRecognizer {
       this.clearStartTimer();
       callbacks.onStatus(
         "listening",
-        locally ? "Listening on this device…" : "Listening…",
+        this.locally ? "Listening on this device…" : "Listening…",
       );
       callbacks.onStart();
     };
 
     recognition.onresult = (event) => {
       if (this.cancelled || this.ended) return;
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
-        const result = event.results[index];
-        if (!result) continue;
-        const text = result[0]?.transcript?.trim() ?? "";
-        if (!text) continue;
-        callbacks.onResult(text, result.isFinal);
-      }
+      this.handleRecognitionResults(event);
     };
 
     recognition.onerror = (event) => {
@@ -322,14 +432,16 @@ export class BrowserSpeechRecognizer {
         this.emitEnd();
         return;
       }
+      // Silence between phrases should not end a toggle-mode session.
+      if (event.error === "no-speech" && !this.stopping) {
+        this.handleRecognitionEnd();
+        return;
+      }
       this.fail(mapBrowserSpeechError(event.error, this.language));
     };
 
     recognition.onend = () => {
-      this.recognition = null;
-      this.clearStartTimer();
-      if (this.ended) return;
-      this.emitEnd();
+      this.handleRecognitionEnd();
     };
 
     this.recognition = recognition;
@@ -365,10 +477,18 @@ export class BrowserSpeechRecognizer {
     }
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   private emitEnd(): void {
     if (this.ended) return;
     this.ended = true;
     this.clearStartTimer();
+    this.clearReconnectTimer();
     const callbacks = this.callbacks;
     this.callbacks = null;
     this.recognition = null;
@@ -379,6 +499,7 @@ export class BrowserSpeechRecognizer {
     if (this.failed || this.ended) return;
     this.failed = true;
     this.clearStartTimer();
+    this.clearReconnectTimer();
     const callbacks = this.callbacks;
     if (!callbacks) return;
 
@@ -396,8 +517,11 @@ export class BrowserSpeechRecognizer {
 
   stop(): void {
     if (this.ended) return;
+    this.stopping = true;
+    this.clearStartTimer();
+    this.clearReconnectTimer();
     if (!this.recognition) {
-      // The user stopped while the on-device pack was still being prepared.
+      // The user stopped while the pack/preparation/reconnect was in progress.
       this.cancelled = true;
       this.emitEnd();
       return;
@@ -412,7 +536,9 @@ export class BrowserSpeechRecognizer {
 
   abort(): void {
     this.cancelled = true;
+    this.stopping = true;
     this.clearStartTimer();
+    this.clearReconnectTimer();
     const recognition = this.recognition;
     this.recognition = null;
     this.callbacks = null;

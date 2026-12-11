@@ -341,6 +341,7 @@ export function normalizeSpoken(input: string): string {
     .replace(/[−–—]/g, " minus ")
     .replace(/([a-z])-(?=[a-z])/g, "$1 ")
     .replace(/(\d)-(\d)/g, "$1 minus $2")
+    .replace(/([+\-*/^%()])/g, " $1 ")
     .replace(/[,।]/g, "")
     .replace(/\b(?:what\s+is|what's|calculate|compute|evaluate|the\s+answer\s+to)\b/g, " ")
     .replace(/\b(?:please|kripya)\b/g, " ")
@@ -575,6 +576,14 @@ export function parseSpokenMath(input: string): ParsedSpeech {
       } else {
         parts.push(operator);
       }
+      recognized = true;
+      i += 1;
+      continue;
+    }
+
+    // Speech engines often return literal symbols ("5 + 10") rather than words.
+    if (/^[+\-*/^%()]$/.test(word)) {
+      parts.push(word);
       recognized = true;
       i += 1;
       continue;

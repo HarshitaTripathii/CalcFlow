@@ -122,6 +122,16 @@ describe("spoken operators", () => {
   test("supports negative numbers", () => {
     expect(value("negative five plus two")).toBe("-3");
   });
+
+  test("keeps literal operator symbols from speech engines", () => {
+    expect(spoken("5 + 5")).toBe("5 + 5");
+    expect(spoken("5+5")).toBe("5 + 5");
+    expect(spoken("(5+5)*2")).toBe("(5 + 5) * 2");
+    expect(spoken("5 − 2")).toBe("5 - 2");
+    expect(spoken("20%")).toBe("20%");
+    expect(value("5 + 5 + 10")).toBe("20");
+    expect(value("(5+5)*2")).toBe("20");
+  });
 });
 
 describe("contextual grouping", () => {

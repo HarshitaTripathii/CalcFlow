@@ -139,6 +139,12 @@ All browser APIs with security or hardware dependencies go through services:
   does the arithmetic. No LLM is used for calculation.
 - Every voice failure produces a visible message and, when appropriate, a
   `Use offline AI` action. Never reintroduce silent failure handling.
+- Recognition snapshots are cumulative (`finalText` + `interimText`), not single
+  chunks. Chrome ending after a pause is restarted silently inside the same
+  session, and `no-speech` does not end toggle mode. Never replace the
+  expression with only the last recognized word.
+- The raw spoken transcript is kept in a second P1 area until Clear/undo or a
+  manual edit, so history survives stops and new utterances.
 
 ### `window.__CALCFLOW_TEST__`
 
@@ -160,6 +166,7 @@ interface CalcFlowTestApi {
     settingsOpen: boolean;
     settings: Settings;
     copied: boolean;
+    spokenTranscript: string;
     voiceStatus: VoiceStatus;
     pipOpen: boolean;
   };
@@ -207,7 +214,7 @@ expect(await page.evaluate(() => window.__CALCFLOW_TEST__!.clipboard.latest())).
 
 Test IDs used by Playwright:
 
-- `calculator-surface`, `expression-input`, `result`
+- `calculator-surface`, `expression-input`, `result`, `transcript`
 - `copy-button`, `voice-button`, `keypad-button`, `settings-button`, `pip-button`
 - `keypad`, `key-7`, `key-plus`, `key-clear`, `key-backspace`, `key-equals`, …
 - `settings-drawer`, `shortcut-recorder`, `mode-toggle`, `mode-hold`, `auto-copy`

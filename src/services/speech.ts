@@ -1,4 +1,5 @@
 import type { VoiceEngine, VoiceLanguage } from "../types";
+import { detectVoiceCommand, type VoiceCommand } from "../utils/mathParser";
 import {
   BrowserSpeechRecognizer,
   mapBrowserSpeechError,
@@ -13,7 +14,13 @@ export type VoiceState = "preparing" | "listening" | "transcribing";
 export type SpeechServiceEvent =
   | { type: "start"; engine: VoiceEngineName }
   | { type: "end" }
-  | { type: "result"; text: string; isFinal: boolean; engine: VoiceEngineName }
+  | {
+      type: "transcript";
+      finalText: string;
+      interimText: string;
+      engine: VoiceEngineName;
+    }
+  | { type: "command"; command: VoiceCommand; engine: VoiceEngineName }
   | {
       type: "error";
       error: string;
@@ -32,6 +39,10 @@ export type SpeechServiceEvent =
 type SpeechListener = (event: SpeechServiceEvent) => void;
 type VoiceError = MappedVoiceError | LocalVoiceError;
 
+function combineText(left: string, right: string): string {
+  return [left.trim(), right.trim()].filter(Boolean).join(" ");
+}
+
 export interface StartVoiceOptions {
   language?: VoiceLanguage;
   engine?: VoiceEngine;
@@ -48,6 +59,8 @@ export class SpeechService {
   private activeEngine: VoiceEngineName | null = null;
   private listening = false;
   private readonly mock: boolean;
+  private mockFinalText = "";
+  private mockInterimText = "";
 
   constructor(mock: boolean) {
     this.mock = mock;
@@ -99,6 +112,8 @@ export class SpeechService {
     if (this.activeEngine) return;
 
     if (this.mock) {
+      this.mockFinalText = "";
+      this.mockInterimText = "";
       this.activeEngine = "mock";
       this.listening = true;
       this.emitStatus("mock", "listening", "Listening…");
@@ -163,14 +178,18 @@ export class SpeechService {
         if (this.activeEngine !== activeEngine) return;
         this.emitStatus(activeEngine, state, message, progress);
       },
-      onResult: (text: string, isFinal: boolean) => {
+      onTranscript: (finalText: string, interimText: string) => {
         if (this.activeEngine !== activeEngine) return;
         this.emit({
-          type: "result",
-          text,
-          isFinal,
+          type: "transcript",
+          finalText,
+          interimText,
           engine: activeEngine,
         });
+      },
+      onCommand: (command: VoiceCommand) => {
+        if (this.activeEngine !== activeEngine) return;
+        this.emit({ type: "command", command, engine: activeEngine });
       },
       onError: (error: VoiceError) => {
         if (this.activeEngine !== activeEngine) return;
@@ -237,6 +256,8 @@ export class SpeechService {
     this.local.abort();
     this.activeEngine = null;
     this.listening = false;
+    this.mockFinalText = "";
+    this.mockInterimText = "";
   }
 
   // --- Deterministic test hook surface -------------------------------------
@@ -261,10 +282,54 @@ export class SpeechService {
   testInjectResult(text: string, isFinal: boolean): void {
     if (!this.mock) return;
     if (!this.activeEngine) this.start();
+
+    const clean = text.trim();
+    if (!clean) return;
+
+    if (!isFinal) {
+      this.mockInterimText = clean;
+      this.emit({
+        type: "transcript",
+        finalText: this.mockFinalText,
+        interimText: this.mockInterimText,
+        engine: "mock",
+      });
+      return;
+    }
+
+    const command = detectVoiceCommand(clean);
+    if (command) {
+      this.emit({ type: "command", command, engine: "mock" });
+      if (command === "copy") {
+        this.emit({
+          type: "transcript",
+          finalText: this.mockFinalText,
+          interimText: this.mockInterimText,
+          engine: "mock",
+        });
+        return;
+      }
+      this.mockFinalText = "";
+      this.mockInterimText = "";
+      this.emit({
+        type: "transcript",
+        finalText: "",
+        interimText: "",
+        engine: "mock",
+      });
+      return;
+    }
+
+    if (this.mockFinalText && clean.startsWith(this.mockFinalText)) {
+      this.mockFinalText = clean;
+    } else {
+      this.mockFinalText = combineText(this.mockFinalText, clean);
+    }
+    this.mockInterimText = "";
     this.emit({
-      type: "result",
-      text,
-      isFinal,
+      type: "transcript",
+      finalText: this.mockFinalText,
+      interimText: "",
       engine: "mock",
     });
   }
